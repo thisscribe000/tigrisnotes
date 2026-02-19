@@ -18,6 +18,7 @@ class NotesListScreen extends StatefulWidget {
 
 class _NotesListScreenState extends State<NotesListScreen> {
   bool _fabVisible = true;
+  String _query = '';
 
   void _setFabVisible(bool value) {
     if (_fabVisible == value) return;
@@ -61,7 +62,7 @@ class _NotesListScreenState extends State<NotesListScreen> {
   }
 
   Future<void> _deleteNote(Note note) async {
-    await widget.db.deleteNoteById(note.id);
+    await widget.db.softDeleteNoteById(note.id, DateTime.now());
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -70,21 +71,29 @@ class _NotesListScreenState extends State<NotesListScreen> {
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () async {
-            await widget.db.createNote(
-              title: note.title,
-              body: note.body,
-              updatedAt: DateTime.fromMillisecondsSinceEpoch(note.updatedAt),
-            );
+            await widget.db.restoreNoteById(note.id);
           },
         ),
       ),
     );
   }
 
+  List<Note> _filter(List<Note> notes) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return notes;
+
+    return notes.where((n) {
+      final t = n.title.toLowerCase();
+      final b = n.body.toLowerCase();
+      return t.contains(q) || b.contains(q);
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final hintColor = isDark ? Colors.white60 : Colors.black54;
+    final searchFill = isDark ? const Color(0xFF1A1A1A) : Colors.white;
 
     return Scaffold(
       appBar: AppBar(
@@ -104,7 +113,9 @@ class _NotesListScreenState extends State<NotesListScreen> {
             icon: const Icon(Icons.settings_outlined),
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                MaterialPageRoute(
+                  builder: (_) => ProfileScreen(db: widget.db),
+                ),
               );
             },
           ),
@@ -123,117 +134,150 @@ class _NotesListScreenState extends State<NotesListScreen> {
         child: StreamBuilder<List<Note>>(
           stream: widget.db.watchAllNotes(),
           builder: (context, snapshot) {
-            final notes = snapshot.data ?? const <Note>[];
+            final all = snapshot.data ?? const <Note>[];
+            final notes = _filter(all);
 
-            if (notes.isEmpty) {
-              return ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(top: 10),
-                children: [
-                  const SizedBox(height: 40),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      "No Notes",
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      "Tap the button to create your first note.",
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w400,
-                        color: hintColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 600),
-                ],
-              );
-            }
-
-            return ListView.separated(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(
-                top: 10,
-                left: 20,
-                right: 20,
-                bottom: 20,
-              ),
-              itemCount: notes.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final n = notes[index];
-                final isPinned = n.pinned == 1;
-
-                return Slidable(
-                  key: ValueKey(n.id),
-
-                  // Swipe RIGHT → Pin/Unpin
-                  startActionPane: ActionPane(
-                    motion: const DrawerMotion(),
-                    extentRatio: 0.28,
-                    children: [
-                      SlidableAction(
-                        onPressed: (_) async {
-                          await widget.db.setPinned(n.id, !isPinned);
-                        },
-                        backgroundColor: isPinned
-                            ? Colors.grey.shade700
-                            : Colors.amber.shade700,
-                        foregroundColor: Colors.white,
-                        icon: isPinned
-                            ? Icons.push_pin_outlined
-                            : Icons.push_pin_rounded,
-                        label: isPinned ? 'Unpin' : 'Pin',
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ],
-                  ),
-
-                  // Swipe LEFT → Delete (confirm)
-                  endActionPane: ActionPane(
-                    motion: const DrawerMotion(),
-                    extentRatio: 0.28,
-                    children: [
-                      SlidableAction(
-                        onPressed: (_) async {
-                          final ok = await _confirmDelete();
-                          if (!ok) return;
-                          await _deleteNote(n);
-                        },
-                        backgroundColor: Colors.red.shade600,
-                        foregroundColor: Colors.white,
-                        icon: Icons.delete_outline,
-                        label: 'Delete',
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ],
-                  ),
-
-                  child: NoteCard(
-                    note: n,
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => EditorScreen(
-                            db: widget.db,
-                            noteId: n.id,
-                            initialTitle: n.title,
-                            initialBody: n.body,
-                          ),
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+                  child: Material(
+                    color: searchFill,
+                    borderRadius: BorderRadius.circular(16),
+                    child: TextField(
+                      onChanged: (v) => setState(() => _query = v),
+                      decoration: InputDecoration(
+                        hintText: 'Search',
+                        hintStyle: TextStyle(color: hintColor),
+                        prefixIcon: const Icon(Icons.search),
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 14,
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
-                );
-              },
+                ),
+                Expanded(
+                  child: notes.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(top: 10),
+                          children: [
+                            const SizedBox(height: 30),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 20),
+                              child: Text(
+                                all.isEmpty
+                                    ? "No Notes"
+                                    : "No results",
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 20),
+                              child: Text(
+                                all.isEmpty
+                                    ? "Tap the button to create your first note."
+                                    : "Try a different search.",
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w400,
+                                  color: hintColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 600),
+                          ],
+                        )
+                      : ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(
+                            top: 0,
+                            left: 20,
+                            right: 20,
+                            bottom: 20,
+                          ),
+                          itemCount: notes.length,
+                          separatorBuilder: (context, index) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final n = notes[index];
+                            final isPinned = n.pinned == 1;
+
+                            return Slidable(
+                              key: ValueKey(n.id),
+
+                              // Swipe RIGHT → Pin/Unpin
+                              startActionPane: ActionPane(
+                                motion: const DrawerMotion(),
+                                extentRatio: 0.28,
+                                children: [
+                                  SlidableAction(
+                                    onPressed: (_) async {
+                                      await widget.db
+                                          .setPinned(n.id, !isPinned);
+                                    },
+                                    backgroundColor: isPinned
+                                        ? Colors.grey.shade700
+                                        : Colors.amber.shade700,
+                                    foregroundColor: Colors.white,
+                                    icon: isPinned
+                                        ? Icons.push_pin_outlined
+                                        : Icons.push_pin_rounded,
+                                    label: isPinned ? 'Unpin' : 'Pin',
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ],
+                              ),
+
+                              // Swipe LEFT → Delete (confirm)
+                              endActionPane: ActionPane(
+                                motion: const DrawerMotion(),
+                                extentRatio: 0.28,
+                                children: [
+                                  SlidableAction(
+                                    onPressed: (_) async {
+                                      final ok = await _confirmDelete();
+                                      if (!ok) return;
+                                      await _deleteNote(n);
+                                    },
+                                    backgroundColor: Colors.red.shade600,
+                                    foregroundColor: Colors.white,
+                                    icon: Icons.delete_outline,
+                                    label: 'Delete',
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ],
+                              ),
+
+                              child: NoteCard(
+                                note: n,
+                                onTap: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => EditorScreen(
+                                        db: widget.db,
+                                        noteId: n.id,
+                                        initialTitle: n.title,
+                                        initialBody: n.body,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
             );
           },
         ),

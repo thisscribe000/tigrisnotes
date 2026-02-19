@@ -1,8 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../data/app_database.dart';
+
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({
+    super.key,
+    required this.db,
+    this.onForceSync,
+  });
+
+  final AppDatabase db;
+
+  // Provided by main.dart (AutoSync.force)
+  final Future<void> Function()? onForceSync;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -12,11 +23,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _name = TextEditingController();
   bool _loading = true;
   bool _saving = false;
+  bool _syncing = false;
 
-  String _bible = 'KJV';
   double _fontScale = 1.0;
-
-  final _bibleOptions = const ['KJV', 'NKJV', 'ESV', 'NIV', 'NLT'];
 
   @override
   void initState() {
@@ -44,6 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (user == null) {
         if (!mounted) return;
         _toast('Not signed in');
+        setState(() => _loading = false);
         return;
       }
 
@@ -57,14 +67,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       if (row != null) {
         _name.text = (row['display_name'] ?? '') as String;
-        _bible = (row['preferred_bible_version'] ?? 'KJV') as String;
-
         final fs = row['editor_font_scale'];
         if (fs is num) _fontScale = fs.toDouble();
       }
     } catch (e) {
       if (!mounted) return;
-      _toast('Failed to load profile: $e');
+      _toast('Failed to load profile');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -85,7 +93,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await Supabase.instance.client.from('profiles').upsert({
         'id': user.id,
         'display_name': _name.text.trim(),
-        'preferred_bible_version': _bible,
         'editor_font_scale': _fontScale,
         'updated_at': DateTime.now().toIso8601String(),
       });
@@ -94,9 +101,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _toast('Saved');
     } catch (e) {
       if (!mounted) return;
-      _toast('Failed to save: $e');
+      _toast('Save failed');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _forceSyncNow() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+
+    try {
+      await widget.onForceSync?.call();
+
+      if (!mounted) return;
+      _toast('Notes synced');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Sync failed');
+    } finally {
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -140,7 +164,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: ListView(
                         children: [
                           const Text(
-                            'Profile',
+                            'Account',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -165,49 +189,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                           const SizedBox(height: 18),
                           const Text(
-                            'Preferences',
+                            'Appearance',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           const SizedBox(height: 10),
-
-                          // Bible version
-                          Container(
-                            decoration: BoxDecoration(
-                              color: fill,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: _bibleOptions.contains(_bible)
-                                    ? _bible
-                                    : 'KJV',
-                                isExpanded: true,
-                                items: _bibleOptions
-                                    .map(
-                                      (v) => DropdownMenuItem(
-                                        value: v,
-                                        child: Text('Bible version: $v'),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (v) {
-                                  if (v == null) return;
-                                  setState(() => _bible = v);
-                                },
-                              ),
-                            ),
-                          ),
-
-                          const SizedBox(height: 14),
-
-                          // Editor font scale
                           Container(
                             decoration: BoxDecoration(
                               color: fill,
@@ -223,8 +211,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 Text(
                                   'Editor text size: ${_fontScale.toStringAsFixed(2)}×',
                                   style: TextStyle(
-                                    color:
-                                        isDark ? Colors.white70 : Colors.black87,
+                                    color: isDark
+                                        ? Colors.white70
+                                        : Colors.black87,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -239,7 +228,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ],
                             ),
                           ),
-
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            height: 52,
+                            child: FilledButton.icon(
+                              onPressed:
+                                  (_syncing || widget.onForceSync == null)
+                                      ? null
+                                      : _forceSyncNow,
+                              icon: _syncing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.sync),
+                              label: Text(
+                                  _syncing ? 'Syncing…' : 'Force sync'),
+                            ),
+                          ),
                           const SizedBox(height: 18),
                           const Divider(),
                           const SizedBox(height: 8),
